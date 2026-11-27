@@ -22,6 +22,7 @@ from app.routers.vote import router as votes_router
 # Activity routers
 from app.routers.movies import router as movies_router
 from app.routers.weather import router as weather_router
+from app.routers.live_location import router as live_location_router
 # Uncomment once Tanim's branch (restaurant.py & bowling.py) is merged:
 # from app.routers.restaurant import router as restaurants_router
 # from app.routers.bowling import router as bowling_router
@@ -78,6 +79,7 @@ app.include_router(sidequests_router)
 app.include_router(sidequest_options_router)
 app.include_router(votes_router)
 
+app.include_router(live_location_router)
 app.include_router(movies_router)
 app.include_router(weather_router)
 # app.include_router(restaurants_router)
