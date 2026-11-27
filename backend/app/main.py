@@ -5,7 +5,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 
 from app.database import Base, engine
-from app.models import User, ChatMessage
 
 # Existing routers
 from app.routers.auth import router as auth_router
@@ -23,6 +22,7 @@ from app.routers.vote import router as votes_router
 from app.routers.movies import router as movies_router
 from app.routers.weather import router as weather_router
 from app.routers.live_location import router as live_location_router
+
 # Uncomment once Tanim's branch (restaurant.py & bowling.py) is merged:
 # from app.routers.restaurant import router as restaurants_router
 # from app.routers.bowling import router as bowling_router
@@ -37,9 +37,13 @@ def _ensure_sidequest_weather_columns() -> None:
     existing_cols = {col["name"] for col in inspector.get_columns("sidequests")}
     with engine.begin() as conn:
         if "location" not in existing_cols:
-            conn.execute(text("ALTER TABLE sidequests ADD COLUMN location VARCHAR(150)"))
+            conn.execute(
+                text("ALTER TABLE sidequests ADD COLUMN location VARCHAR(150)")
+            )
         if "weather_forecast" not in existing_cols:
-            conn.execute(text("ALTER TABLE sidequests ADD COLUMN weather_forecast JSON"))
+            conn.execute(
+                text("ALTER TABLE sidequests ADD COLUMN weather_forecast JSON")
+            )
 
 
 @asynccontextmanager
@@ -50,7 +54,9 @@ async def lifespan(app: FastAPI):
         print("Database tables initialized successfully.")
     except Exception as exc:
         print(f"Warning: Could not connect to database on startup: {exc}")
-        print("API is running, but database operations may fail until the database is available.")
+        print(
+            "API is running, but database operations may fail until the database is available."
+        )
     yield
 
 
