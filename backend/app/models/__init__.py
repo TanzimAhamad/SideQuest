@@ -12,6 +12,9 @@ from app.models.sidequest import SideQuest
 from app.models.sidequest_option import SideQuestOption
 from app.models.vote import Vote
 
+# Live Location model
+from app.models.live_location import LiveLocation
+
 __all__ = [
     "User",
     "ChatMessage",
@@ -22,4 +25,5 @@ __all__ = [
     "SideQuest",
     "SideQuestOption",
     "Vote",
+    "LiveLocation",
 ]
