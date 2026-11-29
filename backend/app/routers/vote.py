@@ -1,69 +1,61 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+
+from collections import Counter
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
-from app.database import get_db
 from app.core.dependencies import get_current_user
-
+from app.database import get_db
+from app.models.sidequest import SideQuestOption
 from app.models.user import User
-from app.models.group_member import GroupMember
-from app.models.sidequest import SideQuest
-from app.models.sidequest_option import SideQuestOption
-from app.models.vote import Vote
-
-from app.schemas.vote import VoteCreate, VoteResponse
-
-
-router = APIRouter(
-    prefix="/sidequests",
-    tags=["SideQuest Voting"],
+from app.models.vote import SideQuestVote
+from app.routers.sidequests import (
+    broadcast_sidequest_event,
+    get_sidequest,
+    require_sidequest_member,
+    serialize_sidequest,
 )
 
+router = APIRouter(tags=["SideQuest Voting"])
 
-def verify_voting_access(
+
+class VoteCreate(BaseModel):
+    option_id: int = Field(gt=0)
+
+
+@router.post("/sidequests/{sidequest_id}/votes")
+async def vote_for_sidequest_option(
     sidequest_id: int,
-    option_id: int,
-    db: Session,
-    current_user: User,
+    payload: VoteCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    # Check SideQuest
-    sidequest = db.get(SideQuest, sidequest_id)
+    """
+    Each member can have only one vote per entire SideQuest.
 
-    if sidequest is None:
+    Members can change their existing vote to any option,
+    including options belonging to different activities.
+    """
+
+    plan = get_sidequest(db, sidequest_id)
+
+    require_sidequest_member(db, plan, current_user.id)
+
+    if plan.status != "open":
         raise HTTPException(
-            status_code=404,
-            detail="SideQuest not found",
+            status_code=409,
+            detail="Voting is closed for this SideQuest",
         )
 
-    # Check group membership
-    membership = (
-        db.query(GroupMember)
-        .filter(
-            GroupMember.group_id == sidequest.group_id,
-            GroupMember.user_id == current_user.id,
-        )
-        .first()
-    )
-
-    if membership is None:
-        raise HTTPException(
-            status_code=403,
-            detail="You are not a member of this group",
-        )
-
-    # Check SideQuest status
-    if sidequest.status != "OPEN":
-        raise HTTPException(
-            status_code=400,
-            detail="Voting is not allowed for this SideQuest",
-        )
-
-    # Check whether the option belongs to this SideQuest
+    # Verify that the selected option belongs to this SideQuest.
     option = (
         db.query(SideQuestOption)
         .filter(
-            SideQuestOption.id == option_id,
-            SideQuestOption.sidequest_id == sidequest_id,
+            SideQuestOption.id == payload.option_id,
+            SideQuestOption.sidequest_id == plan.id,
         )
         .first()
     )
@@ -71,114 +63,166 @@ def verify_voting_access(
     if option is None:
         raise HTTPException(
             status_code=404,
-            detail="Option not found in this SideQuest",
+            detail="Voting option not found",
         )
 
-    return sidequest
-
-
-# CREATE VOTE
-@router.post(
-    "/{sidequest_id}/votes",
-    response_model=VoteResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_vote(
-    sidequest_id: int,
-    vote_data: VoteCreate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    verify_voting_access(
-        sidequest_id,
-        vote_data.option_id,
-        db,
-        current_user,
-    )
-
-    # Check whether this user has already voted
+    # IMPORTANT:
+    # Search using SideQuest ID and User ID only.
+    # Do not filter by activity.
     existing_vote = (
-        db.query(Vote)
+        db.query(SideQuestVote)
         .filter(
-            Vote.sidequest_id == sidequest_id,
-            Vote.user_id == current_user.id,
+            SideQuestVote.sidequest_id == plan.id,
+            SideQuestVote.user_id == current_user.id,
         )
         .first()
     )
 
-    if existing_vote is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="You have already voted. Use the change vote endpoint.",
-        )
-
-    new_vote = Vote(
-        sidequest_id=sidequest_id,
-        option_id=vote_data.option_id,
-        user_id=current_user.id,
-    )
-
     try:
-        db.add(new_vote)
+        if existing_vote is None:
+            # First vote in this entire SideQuest.
+            new_vote = SideQuestVote(
+                sidequest_id=plan.id,
+                option_id=option.id,
+                activity=option.activity,
+                user_id=current_user.id,
+            )
+
+            db.add(new_vote)
+
+        else:
+            # Update the existing vote.
+            # This also allows changing preferences.
+            existing_vote.option_id = option.id
+            existing_vote.activity = option.activity
+            existing_vote.created_at = datetime.now(timezone.utc)
+
         db.commit()
-        db.refresh(new_vote)
 
     except IntegrityError:
         db.rollback()
+
         raise HTTPException(
             status_code=409,
-            detail="You have already voted in this SideQuest",
+            detail="You have already voted in this SideQuest. Please refresh and try again.",
         )
 
-    return new_vote
+    except Exception:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not record your vote",
+        )
+
+    # Notify all group members about the updated vote.
+    await broadcast_sidequest_event(
+        plan.group_id,
+        "sidequest_vote_updated",
+        {
+            "sidequest_id": plan.id,
+            "option_id": option.id,
+            "activity": option.activity,
+            "created_by": current_user.id,
+            "created_by_username": current_user.username,
+        },
+    )
+
+    return serialize_sidequest(db, plan, current_user.id)
 
 
-# CHANGE VOTE
-@router.put(
-    "/{sidequest_id}/votes",
-    response_model=VoteResponse,
-)
-def change_vote(
+@router.post("/sidequests/{sidequest_id}/finalize")
+async def finalize_sidequest(
     sidequest_id: int,
-    vote_data: VoteCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_voting_access(
-        sidequest_id,
-        vote_data.option_id,
-        db,
-        current_user,
-    )
+    """
+    Finalize voting when the entire SideQuest has one
+    clear winning option across all activities.
+    """
 
-    # Find the user's existing vote
-    existing_vote = (
-        db.query(Vote)
+    plan = get_sidequest(db, sidequest_id)
+
+    require_sidequest_member(db, plan, current_user.id)
+
+    if plan.status == "finalized":
+        return serialize_sidequest(db, plan, current_user.id)
+
+    # Retrieve all options in this SideQuest.
+    options = (
+        db.query(SideQuestOption)
         .filter(
-            Vote.sidequest_id == sidequest_id,
-            Vote.user_id == current_user.id,
+            SideQuestOption.sidequest_id == plan.id
         )
-        .first()
+        .all()
     )
 
-    if existing_vote is None:
+    if not options:
         raise HTTPException(
-            status_code=404,
-            detail="You have not voted in this SideQuest yet",
+            status_code=409,
+            detail="No options have been nominated for this SideQuest",
         )
 
-    # Update the existing vote instead of creating another one
-    existing_vote.option_id = vote_data.option_id
+    # Retrieve all current votes.
+    votes = (
+        db.query(SideQuestVote)
+        .filter(
+            SideQuestVote.sidequest_id == plan.id
+        )
+        .all()
+    )
+
+    if not votes:
+        raise HTTPException(
+            status_code=409,
+            detail="No votes have been submitted for this SideQuest",
+        )
+
+    # Count votes across ALL activities.
+    counts = Counter(
+        vote.option_id for vote in votes
+    )
+
+    highest = max(counts.values())
+
+    winners = [
+        option_id
+        for option_id, count in counts.items()
+        if count == highest
+    ]
+
+    # Do not finalize if multiple options have equal votes.
+    if len(winners) != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="There is a tie. Voting must continue.",
+        )
+
+    # A single winning option exists.
+    plan.status = "finalized"
 
     try:
         db.commit()
-        db.refresh(existing_vote)
+        db.refresh(plan)
 
-    except IntegrityError:
+    except Exception:
         db.rollback()
+
         raise HTTPException(
-            status_code=409,
-            detail="Could not change your vote",
+            status_code=500,
+            detail="Could not finalize SideQuest",
         )
 
-    return existing_vote
+    # Notify all group members.
+    await broadcast_sidequest_event(
+        plan.group_id,
+        "sidequest_finalized",
+        {
+            "sidequest_id": plan.id,
+            "created_by": current_user.id,
+            "created_by_username": current_user.username,
+        },
+    )
+
+    return serialize_sidequest(db, plan, current_user.id)

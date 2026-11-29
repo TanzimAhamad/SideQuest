@@ -5,12 +5,12 @@ from pydantic import BaseModel
 class MovieInfo(BaseModel):
     movie_id: str
     title: str
-    format: str
+    format: str | None = None
     rating: str | None = None
-    genre: str
-    cast: str
-    price: str
-    poster_url: str
+    genre: str | None = None
+    cast: str | None = None
+    price: str | None = None
+    poster_url: str | None = None
     details_url: str
 
 
@@ -33,7 +33,7 @@ class HallInfo(BaseModel):
 class MovieScheduleInfo(BaseModel):
     movie_id: str
     title: str
-    format_and_genre: str
+    format_and_genre: str | None = None
     poster_url: str | None = None
     halls: list[HallInfo]
     date: date

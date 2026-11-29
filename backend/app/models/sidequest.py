@@ -1,18 +1,6 @@
-from datetime import date, datetime, time
-from decimal import Decimal
+from datetime import datetime, timezone
 
-from sqlalchemy import (
-    CheckConstraint,
-    Date,
-    DateTime,
-    ForeignKey,
-    JSON,
-    Numeric,
-    String,
-    Text,
-    Time,
-    text,
-)
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -21,84 +9,64 @@ from app.database import Base
 class SideQuest(Base):
     __tablename__ = "sidequests"
 
-    __table_args__ = (
-        CheckConstraint(
-            "budget_min >= 0",
-            name="check_sidequest_budget_min",
-        ),
-        CheckConstraint(
-            "budget_max >= budget_min",
-            name="check_sidequest_budget_range",
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(
-        primary_key=True,
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"),
+        nullable=False,
         index=True,
     )
-
-    title: Mapped[str] = mapped_column(
-        String(150),
-        nullable=False,
-    )
-
-    description: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
-    activity_type: Mapped[str] = mapped_column(
-        String(30),
-        nullable=False,
-    )
-
-    location: Mapped[str | None] = mapped_column(
-        String(150),
-        nullable=True,
-    )
-
-    proposed_date: Mapped[date] = mapped_column(
-        Date,
-        nullable=False,
-    )
-
-    proposed_time: Mapped[time] = mapped_column(
-        Time,
-        nullable=False,
-    )
-
-    budget_min: Mapped[Decimal] = mapped_column(
-        Numeric(10, 2),
-        nullable=False,
-    )
-
-    budget_max: Mapped[Decimal] = mapped_column(
-        Numeric(10, 2),
-        nullable=False,
-    )
-
-    weather_forecast: Mapped[dict | None] = mapped_column(
-        JSON,
-        nullable=True,
-    )
-
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+    activities: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     created_by: Mapped[int] = mapped_column(
         ForeignKey("users.id"),
         nullable=False,
     )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="open",
+        server_default="open",
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=text("CURRENT_TIMESTAMP"),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
 
-    group_id: Mapped[int] = mapped_column(
-        ForeignKey("groups.id"),
+
+class SideQuestOption(Base):
+    __tablename__ = "sidequest_options"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    sidequest_id: Mapped[int] = mapped_column(
+        ForeignKey("sidequests.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
-
-    status: Mapped[str] = mapped_column(
-        String(20),
-        default="OPEN",
-        nullable=False,
+    activity: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    area: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    estimated_cost: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    source_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
-
+    created_by: Mapped[int] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
