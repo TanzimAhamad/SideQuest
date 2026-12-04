@@ -12,6 +12,7 @@ class ToggiProduct {
   final double? priceBdt;
   final String? priceText;
   final String? description;
+  final String? imageUrl;
   final String type;
 
   const ToggiProduct({
@@ -23,6 +24,7 @@ class ToggiProduct {
     this.priceBdt,
     this.priceText,
     this.description,
+    this.imageUrl,
   });
 
   factory ToggiProduct.fromJson(Map<String, dynamic> json, {bool package = false}) {
@@ -34,6 +36,7 @@ class ToggiProduct {
       priceBdt: (json['price_bdt'] as num?)?.toDouble(),
       priceText: json['price_text']?.toString(),
       description: json['description']?.toString(),
+      imageUrl: json['image_url']?.toString(),
       type: package ? 'package' : (json['product_type']?.toString() ?? 'activity'),
     );
   }

@@ -1,13 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../services/movie_service.dart';
 import '../models/quest_destination.dart';
 
-/// Movie selection flow for SideQuest.
-///
-/// Users first browse the official Blockbuster website. They then return to
-/// SideQuest and record the movie, cinema hall, date and showtime they chose.
-/// SideQuest does not invent or pre-fill movie listings or showtimes.
 class MovieExplorer extends StatefulWidget {
   final bool locked;
   final bool Function(QuestDestination destination) isNominated;
@@ -24,332 +20,377 @@ class MovieExplorer extends StatefulWidget {
   State<MovieExplorer> createState() => _MovieExplorerState();
 }
 
-class _MovieExplorerState extends State<MovieExplorer> {
-  static final Uri _nowShowingUri = Uri.parse('https://www.blockbusterbd.com/');
-  static final Uri _scheduleUri =
-      Uri.parse('https://www.blockbusterbd.com/schedule');
+class _ScreeningChoice {
+  final String hall;
+  final String time;
+  final String bookingUrl;
 
-  final _movieController = TextEditingController();
-  final _hallController = TextEditingController();
-  final _priceController = TextEditingController();
-  final _bookingUrlController = TextEditingController();
+  const _ScreeningChoice({
+    required this.hall,
+    required this.time,
+    required this.bookingUrl,
+  });
 
-  DateTime? _selectedDate;
-  TimeOfDay? _selectedTime;
+  String get label => '$hall • $time';
 
   @override
-  void dispose() {
-    _movieController.dispose();
-    _hallController.dispose();
-    _priceController.dispose();
-    _bookingUrlController.dispose();
-    super.dispose();
+  bool operator ==(Object other) =>
+      other is _ScreeningChoice &&
+      other.hall == hall && other.time == time && other.bookingUrl == bookingUrl;
+
+  @override
+  int get hashCode => Object.hash(hall, time, bookingUrl);
+}
+
+class _MovieExplorerState extends State<MovieExplorer> {
+  static final Uri _nowShowing = Uri.parse('https://www.blockbusterbd.com/');
+  static final Uri _schedulePage =
+      Uri.parse('https://www.blockbusterbd.com/Schedule');
+
+  List<BlockbusterMovie> _movies = [];
+  List<BlockbusterSchedule> _schedule = [];
+  BlockbusterMovie? _selectedMovie;
+  _ScreeningChoice? _selectedScreening;
+  DateTime _date = DateTime.now();
+  bool _loadingMovies = false;
+  bool _loadingSchedule = false;
+  String? _movieError;
+  String? _scheduleError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMovies();
+    _loadSchedule(_date);
   }
 
-  Future<void> _openOfficialSite(Uri uri) async {
-    final opened = await launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
-    );
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the Blockbuster website.')),
-      );
+  Future<void> _loadMovies() async {
+    setState(() {
+      _loadingMovies = true;
+      _movieError = null;
+    });
+    try {
+      final movies = await MovieService.getNowShowing();
+      if (!mounted) return;
+      setState(() {
+        _movies = movies;
+        if (_selectedMovie != null) {
+          final matching = movies.where((m) => m.id == _selectedMovie!.id).toList();
+          _selectedMovie = matching.isEmpty ? null : matching.first;
+        }
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _movieError = error.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMovies = false);
     }
   }
 
-  Future<void> _chooseDate() async {
+  Future<void> _loadSchedule(DateTime date) async {
+    setState(() {
+      _loadingSchedule = true;
+      _scheduleError = null;
+      _schedule = [];
+      _selectedScreening = null;
+    });
+    try {
+      final result = await MovieService.getSchedule(date);
+      if (mounted) setState(() => _schedule = result);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _scheduleError = error.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingSchedule = false);
+    }
+  }
+
+  List<_ScreeningChoice> _screeningsFor(BlockbusterMovie movie) {
+    final matches = _schedule.where((item) =>
+        item.movieId == movie.id ||
+        item.title.trim().toLowerCase() == movie.title.trim().toLowerCase());
+    final choices = <_ScreeningChoice>[];
+    for (final item in matches) {
+      for (final hall in item.halls) {
+        for (final showtime in hall.showtimes) {
+          choices.add(_ScreeningChoice(
+            hall: hall.name,
+            time: showtime.time,
+            bookingUrl: showtime.bookingUrl,
+          ));
+        }
+      }
+    }
+    return choices;
+  }
+
+  Future<void> _pickDate() async {
     final today = DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedDate ?? today,
+      initialDate: _date.isBefore(DateTime(today.year, today.month, today.day))
+          ? today
+          : _date,
       firstDate: DateTime(today.year, today.month, today.day),
-      lastDate: DateTime(today.year + 2),
+      lastDate: DateTime(today.year, today.month, today.day + 14),
     );
-    if (picked != null && mounted) {
-      setState(() => _selectedDate = picked);
+    if (picked != null) {
+      setState(() => _date = picked);
+      await _loadSchedule(picked);
     }
   }
 
-  Future<void> _chooseTime() async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: _selectedTime ?? const TimeOfDay(hour: 18, minute: 0),
-    );
-    if (picked != null && mounted) {
-      setState(() => _selectedTime = picked);
-    }
-  }
+  String _dateLabel(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
 
-  String _dateText(DateTime date) =>
-      '${date.day.toString().padLeft(2, '0')}/'
-      '${date.month.toString().padLeft(2, '0')}/${date.year}';
-
-  QuestDestination? _buildDestination() {
-    final movie = _movieController.text.trim();
-    final hall = _hallController.text.trim();
-    final date = _selectedDate;
-    final time = _selectedTime;
-
-    if (movie.isEmpty || hall.isEmpty || date == null || time == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Enter the movie and hall, then confirm its date and showtime.',
-          ),
-        ),
-      );
-      return null;
-    }
-
-    final scheduledAt = DateTime(
-      date.year,
-      date.month,
-      date.day,
-      time.hour,
-      time.minute,
-    );
-    if (scheduledAt.isBefore(DateTime.now())) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Choose a future showtime.')),
-      );
-      return null;
-    }
-
-    final rawPrice = _priceController.text.trim();
-    final priceDigits = RegExp(r'\d+').firstMatch(rawPrice)?.group(0);
-    final price = priceDigits == null ? 0 : int.tryParse(priceDigits) ?? 0;
-
-    final enteredUrl = _bookingUrlController.text.trim();
-    Uri sourceUri = _scheduleUri;
-    if (enteredUrl.isNotEmpty) {
-      final parsed = Uri.tryParse(enteredUrl);
-      if (parsed == null ||
-          (parsed.scheme != 'https' && parsed.scheme != 'http') ||
-          parsed.host.isEmpty) {
+  Future<void> _open(String value) async {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Enter a valid Blockbuster booking URL, or leave it blank.'),
-          ),
+          const SnackBar(content: Text('Could not open the Blockbuster page.')),
         );
-        return null;
       }
-      sourceUri = parsed;
     }
+  }
 
-    final timeLabel = time.format(context);
-    final sourceId =
-        'blockbuster:${movie.toLowerCase()}:${_dateText(date)}:${hall.toLowerCase()}:$timeLabel';
-
+  QuestDestination _destination(BlockbusterMovie movie) {
+    final price = movie.estimatedPrice;
+    final screening = _selectedScreening;
+    final dateText = _dateLabel(_date);
+    final screeningText = screening == null
+        ? 'Showtime to be confirmed'
+        : '${screening.hall} • ${screening.time}';
+    final key = 'blockbuster:${movie.id}:${dateText}:${screening?.label ?? 'tbd'}';
     return QuestDestination(
-      questDestinationId(sourceId),
-      movie,
+      questDestinationId(key),
+      movie.title,
       'Movies',
       'Jamuna Future Park, Dhaka',
       price,
-      'Cinema: $hall • Date: ${_dateText(date)} • Showtime: $timeLabel',
+      '${movie.format} • $screeningText • Date: $dateText',
       Icons.movie,
-      sourceUrl: sourceUri.toString(),
+      imageUrl: movie.posterUrl,
+      sourceUrl: screening?.bookingUrl ?? movie.detailsUrl,
       sourceName: 'Blockbuster Cinemas',
-      sourceId: sourceId,
-      scheduledAt: scheduledAt,
+      sourceId: key,
+      scheduledAt: DateTime(_date.year, _date.month, _date.day),
       priceLabel: price > 0
-          ? '৳$price (price checked by user on Blockbuster)'
-          : 'Ticket price to be confirmed on Blockbuster',
+          ? 'Estimated from ৳$price per person (Blockbuster listing)'
+          : 'Ticket price not published in the retrieved listing',
     );
   }
 
-  void _addNomination() {
+  void _nominate(BlockbusterMovie movie) {
     if (widget.locked) return;
-    final destination = _buildDestination();
-    if (destination == null) return;
-
+    final destination = _destination(movie);
     if (widget.isNominated(destination)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('This movie option is already available to the group.'),
-        ),
+        const SnackBar(content: Text('This movie option is already nominated.')),
       );
       return;
     }
-
     widget.onNominate(destination);
     setState(() {});
   }
 
+  Widget _movieCard(BlockbusterMovie movie) {
+    final selected = _selectedMovie?.id == movie.id;
+    final price = movie.estimatedPrice;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.all(10),
+        isThreeLine: true,
+        leading: SizedBox(
+          width: 76,
+          height: 108,
+          child: movie.posterUrl == null || movie.posterUrl!.trim().isEmpty
+              ? const DecoratedBox(
+                  decoration: BoxDecoration(color: Color(0x33222222)),
+                  child: Icon(Icons.movie, size: 38),
+                )
+              : ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: Image.network(
+                    movie.posterUrl!,
+                    fit: BoxFit.cover,
+                    // Use the browser's native <img> element on Flutter Web.
+                    // This allows public cross-origin poster images to render
+                    // even when the image host does not provide fetch CORS headers.
+                    webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                    loadingBuilder: (context, child, progress) {
+                      if (progress == null) return child;
+                      return const DecoratedBox(
+                        decoration: BoxDecoration(color: Color(0x33222222)),
+                        child: Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      );
+                    },
+                    errorBuilder: (_, __, ___) => const DecoratedBox(
+                      decoration: BoxDecoration(color: Color(0x33222222)),
+                      child: Icon(Icons.broken_image_outlined, size: 34),
+                    ),
+                  ),
+                ),
+        ),
+        title: Text(movie.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(
+          '${movie.format} • ${movie.genre ?? 'Genre not listed'}\n'
+          '${movie.rating ?? 'Rating not listed'} • '
+          '${price > 0 ? 'Estimated from ৳$price/person' : 'Ticket price unavailable'}',
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Icon(
+          selected ? Icons.check_circle : Icons.add_circle_outline,
+          color: selected ? Colors.green : null,
+        ),
+        onTap: widget.locked
+            ? null
+            : () => setState(() {
+                  _selectedMovie = movie;
+                  _selectedScreening = null;
+                }),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final preview = _buildPreviewWithoutValidation();
-    final alreadyNominated = preview != null && widget.isNominated(preview);
+    final movie = _selectedMovie;
+    final screenings = movie == null ? <_ScreeningChoice>[] : _screeningsFor(movie);
+    final destination = movie == null ? null : _destination(movie);
+    final nominated = destination != null && widget.isNominated(destination);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      padding: const EdgeInsets.all(14),
       children: [
-        const Text(
-          'Browse movies on Blockbuster first',
-          style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+        Row(
+          children: [
+            const Expanded(
+              child: Text('Blockbuster Cinemas',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+            ),
+            IconButton(
+              onPressed: _loadingMovies ? null : _loadMovies,
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh scraped movies and prices',
+            ),
+          ],
         ),
-        const SizedBox(height: 7),
         const Text(
-          'SideQuest will not show a made-up movie list. Open Blockbuster, '
-          'check the actual movies, ticket prices, halls and showtimes, then '
-          'return here to add your selection for group voting.',
+          'Movies, posters and published starting ticket prices are retrieved from Blockbuster. '
+          'The displayed amount is an estimate; final seat prices may vary.',
           style: TextStyle(color: Colors.white70, height: 1.4),
         ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: () => _openOfficialSite(_nowShowingUri),
+        if (_loadingMovies) const LinearProgressIndicator(),
+        if (_movieError != null)
+          _errorCard(_movieError!, _loadMovies),
+        if (!_loadingMovies && _movies.isEmpty && _movieError == null)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('Blockbuster did not return any current movie listings.'),
+          ),
+        ..._movies.map(_movieCard),
+        if (movie != null) ...[
+          const Divider(height: 28),
+          const Text('Choose a screening',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          OutlinedButton.icon(
+            onPressed: widget.locked ? null : _pickDate,
+            icon: const Icon(Icons.calendar_today),
+            label: Text('Show date: ${_dateLabel(_date)}'),
+          ),
+          if (_loadingSchedule) const LinearProgressIndicator(),
+          if (_scheduleError != null) _errorCard(_scheduleError!, () => _loadSchedule(_date)),
+          if (!_loadingSchedule && screenings.isEmpty && _scheduleError == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'No showtimes for this movie were returned for the selected date. '
+                'You can still nominate the movie; confirm its screening on Blockbuster.',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ),
+          if (screenings.isNotEmpty)
+            DropdownButtonFormField<_ScreeningChoice>(
+              value: _selectedScreening,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Available hall and showtime'),
+              items: screenings
+                  .map((choice) => DropdownMenuItem(
+                        value: choice,
+                        child: Text(choice.label, overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              onChanged: widget.locked
+                  ? null
+                  : (choice) => setState(() => _selectedScreening = choice),
+            ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(movie.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 5),
+                  Text(priceLabel(movie)),
+                  if (movie.estimatedPrice > 0)
+                    const Text('This is the automatically retrieved starting price, not a guaranteed seat price.',
+                        style: TextStyle(fontSize: 11, color: Colors.white60)),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: widget.locked || nominated ? null : () => _nominate(movie),
+                    icon: Icon(nominated ? Icons.check : Icons.how_to_vote),
+                    label: Text(nominated ? 'Already nominated' : 'Add movie to group voting'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        OutlinedButton.icon(
+          onPressed: () => _open(_nowShowing.toString()),
           icon: const Icon(Icons.open_in_new),
-          label: const Text('Open Blockbuster – Now Showing'),
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF8B5CF6),
-            padding: const EdgeInsets.symmetric(vertical: 14),
-          ),
+          label: const Text('Open official Blockbuster listings'),
         ),
-        const SizedBox(height: 9),
         OutlinedButton.icon(
-          onPressed: () => _openOfficialSite(_scheduleUri),
+          onPressed: () => _open(_schedulePage.toString()),
           icon: const Icon(Icons.calendar_month),
-          label: const Text('Open Blockbuster – Movie Schedule'),
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 13),
-          ),
-        ),
-        const SizedBox(height: 20),
-        const Divider(),
-        const SizedBox(height: 10),
-        const Text(
-          'Confirm your movie selection',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'After checking Blockbuster, return to this screen and enter the '
-          'details you selected. Ticket price is optional; if you leave it '
-          'blank, members will be asked to confirm it on Blockbuster.',
-          style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
-        ),
-        const SizedBox(height: 14),
-        TextField(
-          controller: _movieController,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Movie title',
-            prefixIcon: Icon(Icons.movie_outlined),
-          ),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 11),
-        TextField(
-          controller: _hallController,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Cinema hall',
-            hintText: 'e.g. Iris, Montage, Club Royale',
-            prefixIcon: Icon(Icons.meeting_room_outlined),
-          ),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: widget.locked ? null : _chooseDate,
-          icon: const Icon(Icons.calendar_today),
-          label: Text(
-            _selectedDate == null
-                ? 'Confirm date from Blockbuster'
-                : 'Date: ${_dateText(_selectedDate!)}',
-          ),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: widget.locked ? null : _chooseTime,
-          icon: const Icon(Icons.schedule),
-          label: Text(
-            _selectedTime == null
-                ? 'Confirm showtime from Blockbuster'
-                : 'Showtime: ${_selectedTime!.format(context)}',
-          ),
-        ),
-        const SizedBox(height: 11),
-        TextField(
-          controller: _priceController,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Ticket price (optional)',
-            hintText: 'Leave blank if not confirmed',
-            prefixIcon: Icon(Icons.payments_outlined),
-          ),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 11),
-        TextField(
-          controller: _bookingUrlController,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'Specific booking URL (optional)',
-            hintText: 'Paste a Blockbuster booking link if available',
-            prefixIcon: Icon(Icons.link),
-          ),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 18),
-        FilledButton.icon(
-          onPressed: widget.locked || alreadyNominated
-              ? null
-              : _addNomination,
-          icon: Icon(
-            alreadyNominated ? Icons.check_circle : Icons.add,
-          ),
-          label: Text(
-            alreadyNominated
-                ? 'Already added to group options'
-                : 'Add movie to group nominations',
-          ),
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF8B5CF6),
-            padding: const EdgeInsets.symmetric(vertical: 14),
-          ),
+          label: const Text('Verify official showtimes and seat prices'),
         ),
       ],
     );
   }
 
-  QuestDestination? _buildPreviewWithoutValidation() {
-    final movie = _movieController.text.trim();
-    final hall = _hallController.text.trim();
-    final date = _selectedDate;
-    final time = _selectedTime;
-    if (movie.isEmpty || hall.isEmpty || date == null || time == null) {
-      return null;
-    }
-    final timeLabel = time.format(context);
-    final sourceId =
-        'blockbuster:${movie.toLowerCase()}:${_dateText(date)}:${hall.toLowerCase()}:$timeLabel';
-    final rawPrice = _priceController.text.trim();
-    final priceDigits = RegExp(r'\d+').firstMatch(rawPrice)?.group(0);
-    final price = priceDigits == null ? 0 : int.tryParse(priceDigits) ?? 0;
-    final enteredUrl = _bookingUrlController.text.trim();
-    final parsed = Uri.tryParse(enteredUrl);
-    final sourceUrl = parsed != null &&
-            (parsed.scheme == 'https' || parsed.scheme == 'http') &&
-            parsed.host.isNotEmpty
-        ? parsed.toString()
-        : _scheduleUri.toString();
-    return QuestDestination(
-      questDestinationId(sourceId),
-      movie,
-      'Movies',
-      'Jamuna Future Park, Dhaka',
-      price,
-      'Cinema: $hall • Date: ${_dateText(date)} • Showtime: $timeLabel',
-      Icons.movie,
-      sourceUrl: sourceUrl,
-      sourceName: 'Blockbuster Cinemas',
-      sourceId: sourceId,
-      scheduledAt: DateTime(date.year, date.month, date.day, time.hour, time.minute),
-      priceLabel: price > 0
-          ? '৳$price (price checked by user on Blockbuster)'
-          : 'Ticket price to be confirmed on Blockbuster',
-    );
-  }
+  String priceLabel(BlockbusterMovie movie) => movie.estimatedPrice > 0
+      ? 'Automatic budget estimate: from ৳${movie.estimatedPrice} per person'
+      : 'Automatic budget estimate unavailable: no ticket price was returned by Blockbuster.';
+
+  Widget _errorCard(String message, VoidCallback retry) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message, style: const TextStyle(color: Colors.orangeAccent)),
+              TextButton.icon(
+                onPressed: retry,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Try again'),
+              ),
+            ],
+          ),
+        ),
+      );
 }

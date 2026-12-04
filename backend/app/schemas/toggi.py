@@ -8,6 +8,7 @@ class ToggiProductInfo(BaseModel):
     price_bdt: float | None = None
     price_text: str | None = None
     product_url: str
+    image_url: str | None = None
     description: str | None = None
     product_type: str = "activity"
 
@@ -31,6 +32,7 @@ class ToggiPackageInfo(BaseModel):
     price_text: str | None = None
     description: str | None = None
     package_url: str
+    image_url: str | None = None
     product_type: str = "package"
 
 
@@ -52,6 +54,7 @@ class ToggiProductDetailsResponse(BaseModel):
     price_text: str | None = None
     description: str | None = None
     product_url: str
+    image_url: str | None = None
     booking_url: str
     fetched_at: str
     price_notice: str

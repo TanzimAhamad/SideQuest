@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
 import '../services/websocket_service.dart';
+import 'live_location_screen.dart';
 
 const Color chatPurple = Color(0xFF8B5CF6);
 const Color chatDarkCard = Color(0xFF1D1E35);
@@ -815,6 +816,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         title: Text(widget.groupName),
         backgroundColor: const Color(0xFF17182B),
         actions: [
+          IconButton(
+            tooltip: 'Live location',
+            icon: const Icon(Icons.location_on_outlined, color: Colors.white),
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => LiveLocationScreen(
+                  targetType: 'GROUP',
+                  targetId: widget.groupId,
+                  title: widget.groupName,
+                  sideQuestId: (latestSideQuest?['id'] as num?)?.toInt(),
+                ),
+              ));
+            },
+          ),
           if (isGroupCreator)
             IconButton(
               tooltip: 'Add members',

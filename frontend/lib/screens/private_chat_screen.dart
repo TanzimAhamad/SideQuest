@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
 import '../services/private_chat_service.dart';
+import 'live_location_screen.dart';
 
 const Color privateChatPurple = Color(0xFF8B5CF6);
 const Color privateChatDarkCard = Color(0xFF1D1E35);
@@ -646,6 +647,19 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Live location',
+            icon: const Icon(Icons.location_on_outlined),
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => LiveLocationScreen(
+                  targetType: 'DIRECT',
+                  targetId: widget.conversationId,
+                  title: widget.otherUsername,
+                ),
+              ));
+            },
+          ),
           if (!_isConnected && !_isConnecting)
             IconButton(
               onPressed: _connectWebSocket,

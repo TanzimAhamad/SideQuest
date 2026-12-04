@@ -65,6 +65,19 @@ def _text(node: Tag | None) -> str | None:
     return value or None
 
 
+def _image_url(node: Tag | None) -> str | None:
+    if node is None:
+        return None
+    image = node.select_one("img[src], img[data-src], img[data-lazy-src], img[data-original]")
+    if image is None:
+        return None
+    for key in ("data-src", "data-lazy-src", "data-original", "src"):
+        value = image.get(key)
+        if value and not str(value).startswith("data:"):
+            return urljoin(BASE_URL, str(value))
+    return None
+
+
 def _price(text: str | None) -> tuple[float | None, str | None]:
     if not text:
         return None, None
@@ -130,6 +143,7 @@ def _parse_product_card(card: Tag) -> dict[str, Any] | None:
         "price_bdt": price_bdt,
         "price_text": price_label,
         "product_url": url,
+        "image_url": _image_url(card),
         "description": None,
         "product_type": "activity",
     }
@@ -246,6 +260,7 @@ def get_packages(refresh: bool = False) -> dict[str, Any]:
             "price_text": price_text,
             "description": text,
             "package_url": url,
+            "image_url": _image_url(card),
             "product_type": "package",
         }
     packages = list(packages_by_name.values())
@@ -286,6 +301,7 @@ def get_product_details(product_url: str, refresh: bool = False) -> dict[str, An
         "price_text": price_text,
         "description": _text(description_node),
         "product_url": safe_url,
+        "image_url": _image_url(soup),
         "booking_url": safe_url,
         "fetched_at": _now_iso(),
         "price_notice": "Confirm the current price and operating status with Toggi Fun World.",

@@ -3,7 +3,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
-
+from app.routers.groups import router as groups_router
+from app.routers.live_location import router as live_location_router
 from app.database import Base, engine
 from app.models import User
 from app.models.chat_message import ChatMessage
@@ -46,6 +47,7 @@ app.include_router(messages_router)
 app.include_router(groups_router)
 app.include_router(chat_router)
 app.include_router(private_chat_router)
+app.include_router(live_location_router)
 app.include_router(games_router)
 app.include_router(movies_router)
 app.include_router(foodpanda_router)
