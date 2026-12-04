@@ -10,10 +10,10 @@ from app.models.game_room import (
     WouldYouRatherRound,
     WouldYouRatherVote,
 )
-
 from app.models.friend_trivia import FriendTriviaRound, FriendTriviaGuess
 from app.models.sidequest import SideQuest, SideQuestOption
 from app.models.vote import SideQuestVote
+from app.models.live_location import LiveLocation
 
 __all__ = [
     "User",
@@ -31,4 +31,5 @@ __all__ = [
     "SideQuest",
     "SideQuestOption",
     "SideQuestVote",
+    "LiveLocation",
 ]
